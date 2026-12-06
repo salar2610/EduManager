@@ -1,0 +1,57 @@
+name: Build EduManager Windows Installer
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Windows installers (x86 + x64)
+    runs-on: windows-2022
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract project archive
+        shell: pwsh
+        run: |
+          $archive = Get-ChildItem -Path . -Filter 'EduManager-GitHub-Ready*.zip' | Select-Object -First 1
+          if (-not $archive) { throw 'Upload EduManager-GitHub-Ready(2).zip to the repository root first.' }
+          Expand-Archive -LiteralPath $archive.FullName -DestinationPath .\_project -Force
+          $project = Join-Path $PWD '_project\EduManager'
+          if (-not (Test-Path (Join-Path $project 'package.json'))) { throw 'package.json was not found inside the ZIP.' }
+          Get-ChildItem -LiteralPath $project -Force | Where-Object { $_.Name -ne '.github' } | ForEach-Object {
+            Copy-Item -LiteralPath $_.FullName -Destination $PWD -Recurse -Force
+          }
+          if (-not (Test-Path 'package.json')) { throw 'Project files were not extracted correctly.' }
+
+      - name: Configure unique installer names
+        shell: pwsh
+        run: |
+          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
+          $pkg.build.win | Add-Member -NotePropertyName artifactName -NotePropertyValue 'EduManager-Setup-${version}-${arch}.${ext}' -Force
+          $pkg | ConvertTo-Json -Depth 100 | Set-Content package.json -Encoding utf8
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm install --include=dev --no-audit --no-fund
+
+      - name: Build NSIS installers
+        run: npm run build:win
+
+      - name: Upload installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: EduManager-Windows-Installers
+          path: release/*.exe
+          if-no-files-found: error
+          compression-level: 0
